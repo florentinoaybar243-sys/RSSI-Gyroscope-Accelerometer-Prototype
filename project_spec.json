@@ -1,0 +1,233 @@
+{
+  "project_overview": {
+    "name": "DualRF-Joystick-Pose",
+    "version": "2.0.0",
+    "goal": "Replicate RF-based kinematic sensing (inspired by WiFi DensePose) by fusing device-bound Bluetooth Classic RSSI with subcarrier-level 5 GHz Wi-Fi CSI to infer controller movement and drive a virtual HID gamepad.",
+    "paradigm": "Heterogeneous Dual-Link Multi-Modal RF Sensing",
+    "architectural_invariants": [
+      "Treat Bluetooth RSSI and Wi-Fi CSI as distinct, asynchronous physical modalities; never attempt to mathematically derive CSI phase or subcarriers from scalar RSSI.",
+      "RSSI provides controller-specific attribution, macro proximity, and an activity gate; CSI provides fine-grained multipath kinematics and trajectory features.",
+      "Keep all ML, signal processing, and virtual gamepad code completely OS-agnostic behind clean adapter interfaces so Phase 1 builds and passes unit tests natively on Windows using synthetic streams.",
+      "Do not write Windows code attempting to poll Bluetooth Classic (BR/EDR) connected RSSI or Intel Wi-Fi CSI via native Windows APIs; reserve live RF capture strictly for Linux (Debian) adapters."
+    ]
+  },
+  "hardware_profile": {
+    "controller": {
+      "model": "iPega PG-9023",
+      "silicon_and_firmware": {
+        "vendor": "Shenzhen ShanWan Technology Co., Ltd. (BMChip BM-7xx series, e.g., BM-734/BM-765/BM-770)",
+        "firmware_stack": "ShootingPlus V3 (Shenzhen Qixiong Technology Co., Ltd.) - closed-source proprietary OEM",
+        "has_internal_imu": false,
+        "firmware_constraints": [
+          "Do NOT attempt vendor HCI commands, BLE GATT telemetry reads, or OTA queries.",
+          "Do NOT assume onboard accelerometer/gyroscope channels exist on evdev."
+        ]
+      },
+      "firmware_modification_required": false,
+      "target_pairing_mode": "R1 + Home (Xbox One S BR/EDR emulation)",
+      "transport": "Bluetooth Classic BR/EDR HID (UUID 00001124)",
+      "usb_hid_ids": {
+        "vid": "0x045E",
+        "pid": "0x02E0"
+      },
+      "bluetooth_mac": "83:34:03:14:2a:09",
+      "controller_bt_mac": "83:34:03:14:2a:09",
+      "secondary_mode_ignored": "X + Home (GamepadPlus V3 Android mode)",
+      "known_hardware_quirks": [
+        "Non-IEEE factory MAC (0x83 has locally-administered + multicast bits set): do not enforce strict unicast OUI validation; support fallback device discovery by VID/PID or name.",
+        "Clone HID descriptors may differ from genuine Microsoft 045E:02E0: EvdevGamepadAdapter MUST normalize axes dynamically using ioctl absinfo (min, max, flat) instead of hardcoded signed 16-bit constants.",
+        "BT Classic Sniff Mode / idle silence: when sticks are untouched, HID reports may pause and cause HCI_Read_RSSI to return stale cached values. BlueZHCIRSSIAdapter must detect frozen RSSI runs and support an optional L2CAP echo keep-alive poll (10-20 Hz) to force active ACL RF traffic.",
+        "Linux BlueZ connection stability for 045E:02E0 Classic HID may require kernel parameter bluetooth.disable_ertm=1 during Phase 2 Debian capture."
+      ]
+    },
+    "host_wifi_nic": {
+      "model": "Intel Wi-Fi 6E AX211 160MHz (Garfield Peak 2)",
+      "interface_type": "CNVio2 (integrated MAC in Alder Lake-P PCH; do not assume PCIe AX210 drop-in compatibility)",
+      "pci_id": "8086:51F0",
+      "subsys_id": "0090:8086",
+      "pci_rev": "01",
+      "linux_iwlwifi_identity": {
+        "rev": "0x370",
+        "rfid": "0x2010d000",
+        "crf_id": "0x400410",
+        "cnv_id": "0x80400"
+      },
+      "mimo_config": "2x2"
+    },
+    "host_bt_radio": {
+      "model": "Intel Wireless Bluetooth (AX211 companion)",
+      "usb_id": "8087:0033",
+      "host_bt_mac": "74:13:ea:b8:51:d6",
+      "rf_coexistence_rule": "Shares 2.4 GHz front-end with Wi-Fi; lock Wi-Fi CSI capture strictly to 5 GHz to eliminate 2.4 GHz Bluetooth Classic contention. Warn in pre-flight if other BR/EDR audio devices (e.g., A2DP earbuds) are actively connected to hci0."
+    },
+    "os_deployment_notes": {
+      "development_os": "Windows (local coding, parser verification, synthetic simulation, offline training)",
+      "live_capture_os": "Debian Live USB (no dual-boot installation required; boot via Windows Shift+Restart -> Use a device)",
+      "kernel_and_secure_boot_constraints": [
+        "Avoid bleeding-edge Linux 6.17+ kernels with known 8086:51F0 iwlwifi firmware reset loops.",
+        "Out-of-tree feitcsi-iwlwifi kernel module requires either Secure Boot disabled or MOK enrollment/validation disabled via mokutil during live capture."
+      ]
+    }
+  },
+  "acquisition_layer": {
+    "clock_synchronization": {
+      "reference_clock": "host_monotonic_ns (time.monotonic_ns)",
+      "alignment_strategy": "sliding_window_resampling_and_interpolation",
+      "target_fusion_frame_rate_hz": 30,
+      "storage_format": "Synchronized session bundles in Parquet (scalar RSSI + HID ground truth) and compressed NPZ/HDF5 (complex CSI tensors)"
+    },
+    "adapter_abstraction": {
+      "rssi_interface": "RSSISourceAdapter (implementations: SyntheticRSSIAdapter, BlueZHCIRSSIAdapter)",
+      "csi_interface": "CSISourceAdapter (implementations: SyntheticCSIAdapter, FeitCSIBinaryAdapter, OptionalPicoScenesAdapter)",
+      "hid_interface": "HIDGroundTruthAdapter (implementations: SyntheticHIDAdapter, EvdevGamepadAdapter, XInputGamepadAdapter)"
+    },
+    "stream_a_bt_rssi": {
+      "role": "macro_proximity_and_device_activity_gating",
+      "live_linux_method": "BlueZ raw HCI socket (HCI_Read_RSSI command) or hcitool rssi polling against active ACL handle for 83:34:03:14:2A:09",
+      "target_sampling_hz": 20,
+      "normalized_frame_schema": {
+        "ts_ns": "int64",
+        "device_mac": "string",
+        "rssi_dbm": "float32"
+      }
+    },
+    "stream_b_wifi_csi": {
+      "role": "fine_grained_multipath_and_kinematic_sensing",
+      "primary_backend": "FeitCSI (Debian .deb packages: feitcsi-iwlwifi + feitcsi)",
+      "feitcsi": {
+        "enable_ftm": false
+      },
+      "band_policy": {
+        "allowed": "5 GHz (80 MHz or 160 MHz bandwidth, 802.11ac/802.11ax)",
+        "forbidden": [
+          "2.4 GHz (Bluetooth Classic interference)",
+          "6 GHz (known AX211 channel-switch failure in CSI drivers)"
+        ]
+      },
+      "target_sampling_hz": "100-500",
+      "feitcsi_binary_schema": {
+        "endianness": "little_endian",
+        "header_bytes": 272,
+        "header_field_offsets": {
+          "0..3": "uint32 csi_payload_bytes (equals 4 * num_rx * num_tx * num_subcarriers)",
+          "8..11": "uint32 ftm_clock",
+          "12..19": "uint64 host_timestamp_us (may be 0 or non-monotonic on live Linux captures; fall back to host time.monotonic_ns() / ftm_clock deltas)",
+          "46": "uint8 num_rx",
+          "47": "uint8 num_tx",
+          "52..55": "uint32 num_subcarriers",
+          "60..63": "uint32 rssi_tx1",
+          "64..67": "uint32 rssi_tx2",
+          "68..73": "bytes[6] source_mac",
+          "92..95": "uint32 rate_flags"
+        },
+        "payload_wire_order": "num_rx (outer) -> num_tx (middle) -> num_subcarriers (inner) with interleaved int16 real + int16 imag, transposed (1, 0, 2) into complex64[num_tx, num_rx, num_subcarriers]",
+        "optional_extra_modality": "802.11mc Fine Timing Measurement (FTM) if enabled in FeitCSI"
+      },
+      "normalized_frame_schema": {
+        "ts_ns": "int64",
+        "num_tx": "int32",
+        "num_rx": "int32",
+        "num_subcarriers": "int32",
+        "wifi_rssi_chains": "float32[2]",
+        "csi_complex": "complex64[num_tx, num_rx, num_subcarriers]"
+      }
+    },
+    "stream_c_ground_truth_hid": {
+      "purpose": "Capture physical iPega PG-9023 analog axes and triggers simultaneously with live RF streams during calibration sessions to auto-label training datasets without manual annotation.",
+      "linux_source": "/dev/input/event* via python-evdev filtered by VID 0x045E / PID 0x02E0 (or name fallback matching 'Xbox Bluetooth Gamepad' / 'Xbox Wireless Controller')",
+      "normalized_label_schema": {
+        "ts_ns": "int64",
+        "lx": "float32[-1.0, 1.0]",
+        "ly": "float32[-1.0, 1.0]",
+        "rx": "float32[-1.0, 1.0]",
+        "ry": "float32[-1.0, 1.0]",
+        "lt": "float32[0.0, 1.0]",
+        "rt": "float32[0.0, 1.0]",
+        "buttons_bitmask": "uint32"
+      }
+    }
+  },
+  "signal_processing_layer": {
+    "windowing": {
+      "window_duration_sec": 1.0,
+      "stride_sec": 0.033,
+      "baseline_calibration_sec": 5.0
+    },
+    "rssi_pipeline": [
+      "1D Kalman filter to suppress indoor multipath spikes",
+      "Causal slow EMA relative deviation + trailing 150ms/500ms rolling variances + log1p_age_ms + tpl_or_grpr_signal (no raw dBm power or frozen DC offset)"
+    ],
+    "csi_pipeline": [
+      "Interpolate near-zero pilot subcarriers before sanitization",
+      "Per-packet RMS AGC rescaling (H_tilde) + optional wideband LoS-aligned 1D IFFT near-field excess-delay gating (<= 3.0 m)",
+      "Hysteresis-protected denominator antenna role selection (m_ref, > 200 ms low-motion gap)",
+      "Tikhonov-regularized 2x2 complex CSI Ratio R_reg with lambda_reg = 0.03 * median(|H_ref|^2) + motion-gated causal EMA static clutter subtraction (tau = 1.5 s)",
+      "Output [Re(dR), Im(dR)] and per-antenna log(|H_tilde| + eps), followed by Hampel + stateful causal 4th-order Butterworth bandpass (0.5-15.0 Hz) + subcarrier compression"
+    ]
+  },
+  "fusion_and_inference_layer": {
+    "framework": "PyTorch",
+    "default_device": "cpu",
+    "continuous_loss": "SmoothL1Loss(beta=0.05) + second-difference jerk penalty + stationary zero penalty",
+    "architecture": "DualBranchRSSIGatedCSINet (Causal Spectral Conv1d + 3-Block Causal Dilated TCN + Lipschitz RSSI-FiLM + Unidirectional GRU + Single Joint Gate)",
+    "branch_a_rssi_encoder": {
+      "input": "Synchronized windowed RSSI feature tensor [batch, time_steps, 4]",
+      "backbone": "Lightweight 1D-CNN + GRU",
+      "auxiliary_output": "activity_gate_prob in [0.0, 1.0] trained to distinguish controller motion from idle state"
+    },
+    "branch_b_csi_encoder": {
+      "input": "Sanitized CSI amplitude and phase spectrograms [batch, channels, time_steps, subcarriers]",
+      "backbone": "2D Spatiotemporal CNN or lightweight Transformer encoder"
+    },
+    "fusion_mechanism": {
+      "method": "RSSI-gated cross-attention + concatenated latent projection",
+      "noise_suppression_behavior": "Attenuates ambient room CSI perturbations when Branch A activity gate indicates the controller is stationary"
+    },
+    "prediction_heads": {
+      "continuous_kinematics": "Tanh regression head outputting virtual axes [lx, ly, rx, ry] in [-1.0, 1.0]",
+      "discrete_gestures": "Softmax classification head for idle, wave, tilt_left, tilt_right, push, pull, shake"
+    },
+    "ablation_benchmarks_required": [
+      "RSSI-only baseline (RMSE on axes + gesture F1)",
+      "CSI-only baseline (RMSE on axes + gesture F1)",
+      "Fused Dual-Branch model (must outperform both single-modality baselines under ambient room movement)"
+    ]
+  },
+  "output_emulation_layer": {
+    "postprocessing": [
+      "Exponential moving average (EMA) smoothing on predicted axes",
+      "Configurable deadzone clamp around 0.0 when activity_gate_prob falls below threshold"
+    ],
+    "virtual_hid_backends": {
+      "windows": "vgamepad (ViGEmBus Xbox 360 virtual controller)",
+      "linux": "python-uinput / evdev virtual gamepad"
+    },
+    "target_end_to_end_latency_ms": 50
+  },
+  "development_workflow_and_milestones": {
+    "strategy": "windows_first_mock_then_debian_capture",
+    "recommended_repo_layout": {
+      "config/": "YAML runtime configs and hardware constants",
+      "src/acquisition/": "Adapters (feitcsi_parser.py, bluez_rssi.py, hid_logger.py, synthetic_streams.py)",
+      "src/dsp/": "Kalman filter, CSI phase sanitization, Hampel/Butterworth filters, window aligner",
+      "src/models/": "PyTorch DualBranchRSSIGatedCSINet, dataset loader, ablation trainer",
+      "src/emulation/": "Virtual gamepad emitters (vgamepad / uinput) and EMA deadzone filter",
+      "scripts/": "CLI tools for synthetic benchmark, Debian live capture, offline training, and real-time inference",
+      "tests/": "Pytest unit suite including binary FeitCSI framing and end-to-end synthetic latency tests"
+    },
+    "phase_1_windows_local": [
+      "M1.1: Implement FeitCSI 272-byte binary parser and writer, verified with round-trip byte-exact unit tests.",
+      "M1.2: Implement SyntheticRSSIAdapter, SyntheticCSIAdapter, and SyntheticHIDAdapter generating correlated simulated controller motions plus uncorrelated room-noise CSI.",
+      "M1.3: Implement DSP layer (Kalman, linear phase sanitization, Hampel, Butterworth, 30 Hz monotonic alignment).",
+      "M1.4: Implement DualBranchRSSIGatedCSINet, training loop, and ablation report script; verify synthetic convergence and virtual gamepad output on Windows."
+    ],
+    "phase_2_debian_live_usb": [
+      "M2.1: Boot existing Debian Live USB, install feitcsi-iwlwifi + feitcsi + bluez, and verify 5 GHz CSI capture on 8086:51F0 alongside HCI RSSI polling on 83:34:03:14:2A:09.",
+      "M2.2: Run live M2 synchronized recorder logging 10+ minutes of stationary baseline, controlled stick/hand trajectories, and ambient bystander motion."
+    ],
+    "phase_3_training_and_realtime": [
+      "M3.1: Transfer recorded Parquet/NPZ session dataset back to Windows (or train on Linux) and run RSSI-only vs CSI-only vs Fused ablation benchmarks.",
+      "M3.2: Deploy trained checkpoint into the real-time inference daemon driving virtual gamepad output within the 50 ms latency budget."
+    ]
+  }
+}

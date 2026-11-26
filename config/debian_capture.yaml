@@ -1,0 +1,50 @@
+# Debian Live USB Capture Profile (Phase 2)
+# Boot with Windows Shift+Restart -> Use a device.
+# Recommended kernel options:
+#   iwlwifi.power_scheme=1 iwlwifi.power_save=0 iwlwifi.bt_coex_active=1 bluetooth.disable_ertm=1
+# Ensure USB autosuspend is disabled (-1) for Intel BT 8087:0033, stick to stock hid-generic (no xpadneo),
+# set UserspaceHID=false in /etc/bluetooth/input.conf if 15s HID freezes occur,
+# and set net.core.rmem_max=16777216 for FeitCSI UDP capture on port 8008.
+
+extends: default.yaml
+
+hardware:
+  controller:
+    bluetooth_mac: "83:34:03:14:2a:09"
+    controller_bt_mac: "83:34:03:14:2a:09"
+    evdev_name_fallbacks:
+      - "Xbox Bluetooth Gamepad"
+      - "Xbox Wireless Controller"
+      - "iPega PG-9023"
+  host_bt_radio:
+    host_bt_mac: "74:13:ea:b8:51:d6"
+  band_policy:
+    allowed_band_ghz: 5.0
+    center_freq_mhz: 5180
+    bandwidth_mhz: 80
+    enforce_5ghz: true
+
+feitcsi:
+  enable_ftm: false
+  udp_host: "127.0.0.1"
+  udp_port: 8008
+  udp_rcvbuf_bytes: 8388608
+  format: "VHT"
+  channel_width: 80
+
+acquisition:
+  linux:
+    hci_device: auto  # Dynamically resolved from host_bt_mac 74:13:ea:b8:51:d6
+    host_bt_mac: "74:13:ea:b8:51:d6"
+    controller_bt_mac: "83:34:03:14:2a:09"
+    csi_interface: wlp0s20f3
+    feitcsi_bin: feitcsi
+    feitcsi_output_file: /tmp/feitcsi_live.csi
+    feitcsi_udp_port: 8008
+    evdev_glob: /dev/input/event*
+    disable_ertm_required: true
+    enable_ftm: false
+    keepalive_l2cap_psm: 0x0001
+    rssi_poll_hz: 20.0
+    stall_watchdog_sec: 3.0
+    chunk_duration_sec: 60.0

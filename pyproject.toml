@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=65.5", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dualrf-joystick-pose"
+version = "1.0.0"
+description = "Heterogeneous Dual-Link Multi-Modal RF Sensing (BT Classic RSSI + 5 GHz Wi-Fi CSI) for Virtual HID Gamepad Control"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24,<3.0",
+    "scipy>=1.10,<2.0",
+    "pandas>=2.0,<3.0",
+    "pyarrow>=14.0",
+    "pyyaml>=6.0",
+    "torch>=2.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4",
+]
+windows = [
+    "vgamepad>=0.1.0",
+    "bleak>=0.22.0",
+]
+linux = [
+    "evdev>=1.6.1",
+    "python-uinput>=0.11.2",
+]
+hdf5 = [
+    "h5py>=3.10",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-v"

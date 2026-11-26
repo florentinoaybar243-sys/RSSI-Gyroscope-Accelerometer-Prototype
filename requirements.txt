@@ -1,0 +1,17 @@
+# Core OS-agnostic dependencies (Phase 1 Windows + Phase 2/3 Linux/Windows)
+numpy>=1.24,<3.0
+scipy>=1.10,<2.0
+pandas>=2.0,<3.0
+pyarrow>=14.0
+pyyaml>=6.0
+torch>=2.1
+pytest>=7.4
+
+# Optional Windows virtual gamepad & BLE preview backends
+# vgamepad>=0.1.0  # requires ViGEmBus driver installed
+# bleak>=0.22.0     # optional for --mode ble-adv preview scanner
+
+# Optional Linux live capture & virtual gamepad backends (Phase 2/3 Debian)
+# evdev>=1.6.1
+# python-uinput>=0.11.2
+# h5py>=3.10

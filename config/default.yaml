@@ -1,0 +1,121 @@
+project:
+  name: DualRF-Joystick-Pose
+  version: 2.0.0
+  paradigm: heterogeneous_dual_link_multimodal_rf_sensing
+
+hardware:
+  controller:
+    model: iPega PG-9023
+    pairing_mode: "R1 + Home"
+    bluetooth_mac: "83:34:03:14:2a:09"
+    controller_bt_mac: "83:34:03:14:2a:09"
+    usb_vid: 0x045E
+    usb_pid: 0x02E0
+    has_internal_imu: false
+    allow_non_ieee_mac: true
+  host_wifi_nic:
+    model: "Intel Wi-Fi 6E AX211 160MHz"
+    pci_id: "8086:51F0"
+    mimo_tx: 2
+    mimo_rx: 2
+  host_bt_radio:
+    model: "Intel Wireless Bluetooth (AX211 companion)"
+    usb_id: "8087:0033"
+    host_bt_mac: "74:13:ea:b8:51:d6"
+  band_policy:
+    allowed_band_ghz: 5.0
+    allowed_bandwidths_mhz: [80, 160]
+    forbidden_bands_ghz: [2.4, 6.0]
+
+acquisition:
+  reference_clock: host_monotonic_ns
+  target_fusion_frame_rate_hz: 30.0
+  rssi:
+    target_sampling_hz: 20.0
+    stale_run_threshold: 5
+    enable_l2cap_keepalive: true
+    keepalive_hz: 15.0
+    hid_idle_threshold_ms: 45.0
+  csi:
+    target_sampling_hz: 200.0
+    num_subcarriers: 56
+    header_bytes: 272
+    endianness: little
+    ftm_clock_hz: 320000000.0
+  storage:
+    csi_format: npz  # npz or hdf5
+
+dsp:
+  window_duration_sec: 1.0
+  stride_sec: 0.033
+  baseline_calibration_sec: 5.0
+  csi_resample_hz: 100.0
+  kalman:
+    process_variance: 0.08
+    measurement_variance: 1.2
+  rssi_ema_tau_sec: 3.0
+  hampel:
+    window_half_width: 5
+    n_sigma: 3.0
+  bandpass:
+    order: 4
+    lowcut_hz: 0.5
+    highcut_hz: 15.0
+  csi_ratio:
+    lambda_reg_scale: 0.03
+    clutter_ema_tau_sec: 1.5
+    role_hysteresis_ms: 200.0
+    enable_delay_gating: false
+    max_excess_delay_m: 3.0
+  subcarrier_compression:
+    method: top_variance  # top_variance or pca
+    num_components: 32
+
+model:
+  architecture: DualBranchRSSIGatedCSINet
+  gestures:
+    - idle
+    - wave
+    - tilt_left
+    - tilt_right
+    - push
+    - pull
+    - shake
+  rssi_branch:
+    input_features: 5
+    conv_channels: 24
+    gru_hidden_dim: 32
+  csi_branch:
+    backbone: spectral_tcn_gru  # spectral_tcn_gru or transformer
+    hidden_dim: 32
+    tcn_dilations: [1, 2, 4]
+  fusion:
+    latent_dim: 48
+    film_scale_range: 0.5
+    gate_floor: 0.0
+    grpr_stale_gate_floor: 0.50
+    idle_log_odds_bias: 1.3
+    dropout: 0.15
+
+training:
+  device: "cpu"  # Host uses Intel Iris Xe with no NVIDIA GPU
+  num_threads: 1
+  seed: 42
+  batch_size: 32
+  epochs: 25
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  smooth_l1_beta: 0.05  # Matches ~44-level (~0.045 normalized step) iPega PG-9023 ADC quantization
+  loss_weights:
+    kinematics: 1.0
+    gesture: 1.0
+    activity_gate: 0.8
+    jerk: 0.05
+    stationary_zero: 0.5
+
+emulation:
+  backend: auto  # auto, mock, vgamepad, uinput
+  ema_alpha: 0.35
+  deadzone_radius: 0.08
+  activity_gate_threshold: 0.45
+  target_end_to_end_latency_ms: 50.0
